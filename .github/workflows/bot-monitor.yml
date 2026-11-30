@@ -1,0 +1,81 @@
+# stockie 監測：檢查今天的晨報、到價整理有沒有發成功
+#
+# 為什麼用 GitHub 來檢查：它跟 Google Cloud、LINE 完全分開。
+# 就算 LINE 額度用完、Google Cloud 掛掉，這裡照樣跑得起來。
+# 這個檢查「失敗」時，GitHub 會自動寄 Email 到你的 GitHub 帳號信箱。
+#
+# 什麼時候跑（台北時間，週一到週五）：08:25、12:30、13:40
+# GitHub 的排程常常晚 10～30 分鐘才跑，所以只拿來「事後通知」，不拿來發訊息。
+#
+# 會寄信的情況：
+#   - 該發的時段沒有紀錄、發送失敗、或因為額度不夠被跳過
+#   - 還在測試模式（只發給你，朋友收不到）
+#   - 本月 LINE 額度用掉超過 90%
+#   - stockie 整個連不上
+
+name: stockie 監測
+
+on:
+  schedule:
+    - cron: '25 0 * * 1-5'   # 08:25
+    - cron: '30 4 * * 1-5'   # 12:30
+    - cron: '40 5 * * 1-5'   # 13:40
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: 登入 Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_DEPLOYER_SA }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: 檢查今天的發送紀錄
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          URL=$(gcloud run services describe stockie --region asia-east1 --format='value(status.url)')
+          if ! curl -sS -f -m 120 -X POST -H "X-Cron-Secret: $CRON_SECRET" "$URL/cron/status" -o s.json; then
+            echo "### ❌ stockie 連不上" | tee -a $GITHUB_STEP_SUMMARY
+            exit 1
+          fi
+          jq . s.json
+
+          PROBLEMS=$(jq -r '
+            . as $s
+            | [
+                (if $s.testMode then "還在測試模式：只發給你，朋友收不到" else empty end),
+                (if $s.holiday then empty else
+                  ($s.slots | to_entries[]
+                    | select(.value.at <= $s.minutes - 15)
+                    | .key as $k | .value.label as $label | $s.runs[$k] as $r
+                    | if $r == null then "\($label)：沒有執行紀錄（鬧鐘可能沒響）"
+                      elif $r.status == "ok" then empty
+                      elif $r.status == "skipped" and (($r.reason // "") | test("休市|沒有開盤")) then empty
+                      elif $r.status == "skipped" then "\($label)：被跳過（\($r.reason // "原因不明")）"
+                      else "\($label)：失敗（\($r.error // $r.status)）" end)
+                end),
+                (if ($s.quota.limit // null) != null and $s.quota.used > ($s.quota.limit * 0.9)
+                  then "本月 LINE 額度快用完：已用 \($s.quota.used)／\($s.quota.limit) 則" else empty end),
+                (if $s.quota == null then "查不到 LINE 額度（Token 可能失效）" else empty end)
+              ] | .[]' s.json)
+
+          {
+            echo "### stockie 監測 · $(jq -r '.today + " " + .now' s.json)"
+            echo "- 本月 LINE 額度：$(jq -r '"\(.quota.used // "?")／\(.quota.limit // "無上限")"' s.json)"
+            jq -r '.runs | to_entries[] | "- \(.key)：\(.value.status // "還沒有紀錄")\(if .value.reason then "（\(.value.reason)）" else "" end)"' s.json
+          } >> $GITHUB_STEP_SUMMARY
+
+          if [ -n "$PROBLEMS" ]; then
+            echo "### ❌ 發現問題" >> $GITHUB_STEP_SUMMARY
+            echo "$PROBLEMS" | sed 's/^/- /' | tee -a $GITHUB_STEP_SUMMARY
+            exit 1
+          fi
+          echo "✅ 一切正常" | tee -a $GITHUB_STEP_SUMMARY
