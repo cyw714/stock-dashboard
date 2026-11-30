@@ -68,7 +68,7 @@ function stockRow(s, extra) {
 }
 
 // ---------- 盤前晨報 ----------
-export function morningMessage({ dateLabel, intl, counts, notes, alertTimes, diffs = null, hedge = null }) {
+export function morningMessage({ dateLabel, intl, counts, notes, alertTimes, diffs = null, hedge = null, quota = null }) {
   const body = [
     label('國際盤'),
     ...intl.map(r => box('baseline', [
@@ -111,7 +111,8 @@ export function morningMessage({ dateLabel, intl, counts, notes, alertTimes, dif
     body.push(sep(), label(`試算表異動（${diffs.since} → 今天）`), ...diffs.items.slice(0, 5).map(diffRow));
     if (diffs.items.length > 5) body.push(text(`另有 ${diffs.items.length - 5} 項變動 · 按「試算表異動」看全部`, { size: 'xxs', color: C.muted }));
   }
-  body.push(note(`今天到價整理：${alertTimes.join(' · ')}`));
+  body.push(note(`今天到價整理：${alertTimes.join(' · ')}（沒有新到價就不發）`));
+  if (quota) body.push(text(`本月 LINE 已用約 ${quota.used}${quota.limit ? `／${quota.limit}` : ''} 則`, { size: 'xxs', color: quota.limit && quota.used > quota.limit * 0.85 ? C.up : C.muted, margin: 'sm' }));
   return flex(`盤前晨報 ${dateLabel}`, bubble('盤前晨報', `${dateLabel} 08:00`, body, [
     { label: '到價列表', data: 'action=list' },
     ...(diffs?.items.length ? [{ label: '試算表異動', data: 'action=diff' }] : []),
@@ -135,7 +136,7 @@ export function alertMessage({ clock, nth, newBuy, newTp, stillCount, nextTime }
   if (!newBuy.length && !newTp.length) body.push(text('這次沒有新進入區間或到目標價的股票。', { color: C.muted }));
   body.push(note(`${stillCount ? `另 ${stillCount} 檔已在區間內不重列 · ` : ''}${nextTime ? `下次 ${nextTime}` : '今天的到價整理到此結束'}`));
   return flex(`到價整理 ${clock}：新進 ${newBuy.length} 檔、到目標 ${newTp.length} 檔`,
-    bubble('到價整理', `${clock} · 第 ${nth} 次`, body, [{ label: '看完整到價列表', data: 'action=list' }]));
+    bubble('到價整理', nth > 1 ? `${clock} · 第 ${nth} 次` : clock, body, [{ label: '看完整到價列表', data: 'action=list' }]));
 }
 
 // ---------- 到價列表（即時） ----------

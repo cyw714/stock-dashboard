@@ -2,9 +2,7 @@
 //
 // 時段（台北時間，週一到週五）：
 //   morning  08:00  盤前晨報
-//   a1030    10:30  到價整理第 1 次
-//   a1130    11:30  到價整理第 2 次
-//   a1300    13:00  到價整理第 3 次
+//   a1200    12:00  到價整理（每天一次；沒有新到價就不發，省 LINE 額度）
 // 每一次執行結果都寫進 Firestore 的 runs/{日期}_{時段}，看門狗每 5 分鐘檢查一次，
 // 發現該發的沒發成功，就自動補發並私訊通知你。
 
@@ -18,11 +16,9 @@ import * as F from './features.js';
 
 export const SLOTS = {
   morning: { at: 8 * 60, label: '08:00 晨報' },
-  a1030: { at: 10 * 60 + 30, label: '10:30 到價整理', nth: 1, next: '11:30' },
-  a1130: { at: 11 * 60 + 30, label: '11:30 到價整理', nth: 2, next: '13:00' },
-  a1300: { at: 13 * 60, label: '13:00 到價整理', nth: 3, next: null },
+  a1200: { at: 12 * 60, label: '12:00 到價整理', nth: 1, next: null },
 };
-const ALERT_TIMES = ['10:30', '11:30', '13:00'];
+export const ALERT_TIMES = ['12:00'];
 const BUY = ['bx', 'b1', 'b2', 'sb'], TP = ['tp1', 'tp2', 'tp3'];
 
 // ---------- 共用：讀清單、配上價格、判斷區間 ----------
@@ -140,6 +136,14 @@ async function quotaOk(kind) {
   return left - friends >= friends * weekdaysLeft;
 }
 
+// 晨報底下那行「本月 LINE 已用約 x／200 則」（含這一則）
+async function quotaLine() {
+  const q = await line.quotaInfo();
+  if (!q) return null;
+  const friends = line.isTestMode() ? 1 : (await line.friendCount()) ?? 6;
+  return { used: q.used + friends, limit: q.limit };
+}
+
 async function infoJson() {
   try {
     const r = await fetch('https://raw.githubusercontent.com/cyw714/stock-dashboard/main/info.json');
@@ -161,7 +165,7 @@ async function hedgeInfo(items, index) {
 }
 
 // ---------- 盤前晨報 ----------
-export async function buildMorning({ save = false } = {}) {
+export async function buildMorning({ save = false, withQuota = false } = {}) {
   const items = await watchlist();
   const tw = items.filter(x => x.market === '台股').map(x => x.code);
   const [t, intl, txf, info] = await Promise.all([twQuotes(tw), yahooQuotes(['^IXIC', '^SOX']), txfQuote(), infoJson()]);
@@ -190,13 +194,14 @@ export async function buildMorning({ save = false } = {}) {
     counts: countZones(rows),
     notes,
     alertTimes: ALERT_TIMES,
+    quota: withQuota ? await quotaLine() : null,
   });
 }
 
 export async function runMorning({ force = false } = {}) {
   if (!force && await isHoliday()) { await record('morning', 'skipped', { reason: '休市' }); return { skipped: '休市' }; }
   if (!(await quotaOk('morning'))) throw new Error('LINE 額度不足');
-  const msg = await buildMorning({ save: !force });
+  const msg = await buildMorning({ save: !force, withQuota: true });
   await line.send(msg);
   if (!force) await record('morning', 'ok');
   return { ok: true };
@@ -257,6 +262,15 @@ export async function runSlot(slot, { force = false } = {}) {
     if (!force) await record(slot, 'error', { error: String(e.message ?? e) }).catch(() => {});
     throw e;
   }
+}
+
+// ---------- 狀態（給 GitHub 的監測用：有問題就寄 Email） ----------
+export async function status() {
+  const today = tpeDate();
+  const runs = {};
+  for (const slot of Object.keys(SLOTS)) runs[slot] = (await store.get(`runs/${today}_${slot}`)) ?? null;
+  const q = await line.quotaInfo();
+  return { today, now: tpeClock(), minutes: tpeMinutes(), holiday: await isHoliday(), testMode: line.isTestMode(), slots: SLOTS, runs, quota: q };
 }
 
 // ---------- 看門狗 ----------
@@ -338,7 +352,7 @@ export async function buildEvents() {
 const ACTIONS = {
   morning: buildMorning,
   list: buildList,
-  alert: async () => (await store.get('cache/lastAlert'))?.message ?? M.textMessage('今天還沒有到價整理，第一次是 10:30。'),
+  alert: async () => (await store.get('cache/lastAlert'))?.message ?? M.textMessage('今天的到價整理還沒發，每個交易日 12:00 整理一次。想看現在的狀況請按「到價列表」。'),
   close: buildClose,
   events: buildEvents,
   diff: F.lastDiff,
@@ -386,7 +400,7 @@ export async function handleEvent(ev) {
     return;
   }
   else if (ev.type === 'follow') {
-    return line.reply(ev.replyToken, M.textMessage('歡迎加入 stockie！每個交易日 08:00 發盤前晨報，10:30、11:30、13:00 整理到價的股票。下方選單隨時可以查即時到價，也可以直接打股票代號查詢、打「提醒 3037 700」設定價格提醒。'));
+    return line.reply(ev.replyToken, M.textMessage('歡迎加入 stockie！每個交易日 08:00 發盤前晨報，12:00 整理一次到價的股票（沒有新到價就不發）。下方選單隨時可以查即時到價，也可以直接打股票代號查詢、打「提醒 3037 700」設定價格提醒。'));
   }
   if (!action || !ACTIONS[action] || !ev.replyToken) return;
   try {

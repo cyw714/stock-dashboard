@@ -55,6 +55,17 @@ export async function quotaLeft() {
   }
 }
 
+// 本月額度：{ limit, used }；沒有上限時 limit = null；查不到回傳 null
+export async function quotaInfo() {
+  try {
+    const [q, used] = await Promise.all([call('/message/quota', null, 'GET'), call('/message/quota/consumption', null, 'GET')]);
+    return { limit: q.type === 'limited' ? q.value : null, used: used.totalUsage };
+  } catch (e) {
+    console.warn('查詢額度失敗：', e.message);
+    return null;
+  }
+}
+
 // 好友人數（估算群發會用掉幾則）
 export async function friendCount() {
   try {

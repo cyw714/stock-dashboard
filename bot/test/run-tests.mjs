@@ -51,9 +51,9 @@ assert.equal(zoneOf(tl, 1450), 'b1');
 
 // 4. 訊息格式（LINE 限制：altText ≤ 400 字、一張卡片 ≤ 30KB）
 const msgs = [
-  M.alertMessage({ clock: '10:30', nth: 1, newBuy, newTp, stillCount: still, nextTime: '11:30' }),
-  M.alertMessage({ clock: '13:00', nth: 3, newBuy: [], newTp: [], stillCount: 5, nextTime: null }),
-  M.morningMessage({ dateLabel: '11/17（二）', intl: [{ label: '那斯達克', price: 25066, pct: -0.0074 }], counts: { sb: 33, b: 5, tp: 4 }, notes: ['11/18 華邦電 除息 2 元'], alertTimes: ['10:30', '11:30', '13:00'] }),
+  M.alertMessage({ clock: '12:00', nth: 1, newBuy, newTp, stillCount: still, nextTime: null }),
+  M.alertMessage({ clock: '12:00', nth: 1, newBuy: [], newTp: [], stillCount: 5, nextTime: null }),
+  M.morningMessage({ dateLabel: '11/17（二）', intl: [{ label: '那斯達克', price: 25066, pct: -0.0074 }], counts: { sb: 33, b: 5, tp: 4 }, notes: ['11/18 華邦電 除息 2 元'], alertTimes: ['12:00'], quota: { used: 47, limit: 200 } }),
   M.listMessage({ clock: '09:12', total: 48, groups: [{ zone: 'sb', items: rows }] }),
   M.closeMessage({ dateLabel: '11/17（二）', index: { price: 42787, pct: 0.0018 }, gainers: rows, losers: rows, counts: { sb: 1, b: 2, tp: 0 } }),
   M.eventsMessage({ events: [{ date: '11/18', title: '華邦電 除息 2 元' }] }),
@@ -93,3 +93,13 @@ for (const m of msgs.slice(-6)) {
 
 console.log(`全部 ${all.length} 檔；到價判斷、新進入、訊息格式、試算表異動、查股、自訂提醒都正確`);
 console.log('✓ 全部測試通過');
+
+// 7. 到價整理只剩 12:00 一次
+{
+  const { currentAlertSlot, SLOTS } = await import('../src/jobs.js');
+  assert.deepEqual(Object.keys(SLOTS), ['morning', 'a1200']);
+  assert.equal(currentAlertSlot(12 * 60), 'a1200');
+  assert.equal(currentAlertSlot(12 * 60 + 2), 'a1200');
+  assert.equal(currentAlertSlot(10 * 60 + 30), null);
+  console.log('✓ 到價整理時段：12:00');
+}

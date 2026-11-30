@@ -1,7 +1,8 @@
 // server.js — stockie 的入口：收到網址請求後，交給對應的工作
 //
-//   POST /cron/morning、/cron/alert（自動判斷是 10:30／11:30／13:00 哪一次）   鬧鐘叫醒發送（要帶 CRON_SECRET）
+//   POST /cron/morning、/cron/alert（12:00 到價整理）   鬧鐘叫醒發送（要帶 CRON_SECRET）
 //        加上 ?force=1 是手動測試：不管休市、不管今天發過沒
+//   POST /cron/status                                          今天每個時段發了沒（GitHub 監測用，要帶 CRON_SECRET）
 //   POST /cron/watchdog                                        看門狗（要帶 CRON_SECRET）
 //   POST /line/webhook                                         LINE 選單按鈕（用 Channel secret 驗證）
 //   GET  /api/watchlist                                        給網站讀的即時清單＋價格
@@ -55,9 +56,10 @@ const server = createServer(async (req, res) => {
       if (!cronAuthorized(req)) return json(res, 403, { error: 'forbidden' });
       let slot = path.slice('/cron/'.length);
       const force = url.searchParams.get('force') === '1';   // 手動測試：不管休市、不管是否發過
+      if (slot === 'status') return json(res, 200, await jobs.status());
       if (slot === 'watchdog') return json(res, 200, { report: await jobs.watchdog() });
       if (slot === 'weekly') return json(res, 200, await jobs.runWeekly({ force }));
-      if (slot === 'alert') slot = force ? (jobs.currentAlertSlot() ?? 'a1030') : jobs.currentAlertSlot();
+      if (slot === 'alert') slot = force ? (jobs.currentAlertSlot() ?? 'a1200') : jobs.currentAlertSlot();
       if (!slot) return json(res, 200, { skipped: '現在不是到價整理的時間' });
       if (!jobs.SLOTS[slot]) return json(res, 404, { error: `沒有 ${slot} 這個時段` });
       return json(res, 200, await jobs.runSlot(slot, { force }));
